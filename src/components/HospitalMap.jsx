@@ -44,9 +44,10 @@ export default function HospitalMap({ highlights = [] }) {
   const byBay = Object.fromEntries(bays.map(b => [b.bay, b]))
 
   const COLORS = {
-    flag: '#f95738',  // warn — flagged room
-    ok:   '#3a7d44',  // ok — replacement room
-    ink:  '#0d3b66',  // default highlight (current day's rooms)
+    flag:  '#f95738',  // warn orange — flagged room (used in the picker)
+    amber: '#fac748',  // amber — flagged room in the day overview (matches chips)
+    ok:    '#3a7d44',  // ok — replacement room
+    ink:   '#0d3b66',  // default highlight (current day's rooms)
   }
 
   // Resolve each highlight group to bay coordinates.

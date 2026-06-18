@@ -121,53 +121,68 @@ export default function HospitalDayView({ projectStartDate }) {
         projectStartDate={projectStartDate}
       />
 
-      <HospitalMap
-        highlights={[{
-          rooms: day.rooms.map(r => r.room_code),
-          color: 'ink',
-          pulse: true,
-          label: `Day ${day.day} rooms`,
-        }]}
-      />
-
-      <div className="font-mono text-[10px] uppercase tracking-wider text-ink/60 px-1">
-        {day.room_count} room{day.room_count === 1 ? '' : 's'} · {day.total_windows}w
-        {flaggedToday > 0 && ` · ${flaggedToday} flagged today`}
-        {flaggedTotal > 0 && ` · ${flaggedTotal} flagged across project`}
-        {' · tap a room to flag it & pick a replacement'}
+      {/* progress through the install days */}
+      <div className="flex items-center gap-2 px-0.5">
+        <div className="flex-1 h-1.5 bg-rule rounded-sm overflow-hidden" role="progressbar"
+             aria-valuenow={idx + 1} aria-valuemin={1} aria-valuemax={days.length}>
+          <div className="h-full bg-ink transition-all duration-300"
+               style={{ width: `${((idx + 1) / days.length) * 100}%` }} />
+        </div>
+        <span className="font-mono text-[9px] uppercase tracking-wider text-ink/50 whitespace-nowrap">
+          day {idx + 1} of {days.length}
+        </span>
       </div>
 
-      {/* Room chips for the current day */}
-      <div className="flex flex-wrap gap-1.5">
-        {day.rooms.map(room => {
-          const isBusy  = busyChip === `${room.room_code}|${day.day}`
-          const applied = room.mark_status === 'applied'
-          const pending = room.mark_status === 'pending'
-          return (
-            <button
-              key={room.room_code}
-              onClick={() => !applied && tapRoom(room.room_code, day.day, room.mark_status)}
-              disabled={applied || isBusy}
-              title={
-                applied
-                  ? 'already rescheduled — locked'
-                  : (room.description || room.room_code)
-              }
-              className={
-                'font-mono text-xs px-2 py-1 border-2 rounded-sm transition-colors ' +
-                (isBusy ? 'opacity-40 ' : '') +
-                (pending
-                  ? 'border-flag bg-flag/30 text-ink'
-                  : applied
-                    ? 'border-warn bg-warn/10 text-warn line-through cursor-not-allowed'
-                    : 'border-ink/40 bg-paper text-ink hover:border-ink hover:bg-ink/5')
-              }
-            >
-              {room.room_code}
-              {pending && ' ⚑'}
-            </button>
-          )
-        })}
+      <HospitalMap
+        highlights={[
+          {
+            rooms: day.rooms.filter(r => !r.mark_status).map(r => r.room_code),
+            color: 'ink',
+            pulse: true,
+            label: `working — day ${day.day}`,
+          },
+          ...(flaggedToday > 0 ? [{
+            rooms: day.rooms.filter(r => r.mark_status).map(r => r.room_code),
+            color: 'amber',
+            label: 'flagged',
+          }] : []),
+        ]}
+      />
+
+      {/* Summary + a legend so the chip colours explain themselves */}
+      <div className="space-y-2 px-1">
+        <div className="font-mono text-[10px] uppercase tracking-wider text-ink/60">
+          {day.room_count} room{day.room_count === 1 ? '' : 's'} · {day.total_windows} windows
+          {flaggedToday > 0 && ` · ${flaggedToday} flagged today`}
+          {flaggedTotal > 0 && ` · ${flaggedTotal} flagged across project`}
+        </div>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10px] uppercase tracking-wider text-ink/55">
+          <span className="flex items-center gap-1.5">
+            <span className="inline-block w-3 h-3 border-2 border-ink/50 bg-paper rounded-sm shadow-sticker" />
+            tap to flag
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="inline-block w-3 h-3 border-2 border-flag bg-flag/30 rounded-sm" />
+            flagged
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="inline-block w-3 h-3 border-2 border-warn bg-warn/10 rounded-sm" />
+            locked
+          </span>
+        </div>
+      </div>
+
+      {/* Room chips for the current day — the hospital's own room labels,
+          sized to tap, with state shown by colour + glyph (see RoomChip). */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+        {day.rooms.map(room => (
+          <RoomChip
+            key={room.room_code}
+            room={room}
+            busy={busyChip === `${room.room_code}|${day.day}`}
+            onTap={() => tapRoom(room.room_code, day.day, room.mark_status)}
+          />
+        ))}
       </div>
 
       {picker && (
@@ -368,5 +383,71 @@ function ReplacementPicker({ roomCode, dayNum, onClose, onDone }) {
         </div>
       </div>
     </div>
+  )
+}
+
+/**
+ * prettyRoom — the staff-facing room name.
+ *
+ * The backend stores hospital labels like "*5B06" or "*5B06A - *5B03E".
+ * Hospital staff recognize the room number, not our internal "RM-01" code,
+ * so we surface the label (asterisks dropped) and keep RM-xx as a subtitle.
+ */
+function prettyRoom(description, code) {
+  if (!description) return code
+  const label = description.replace(/\*/g, '').replace(/\s+/g, ' ').trim()
+  return label || code
+}
+
+/**
+ * RoomChip — one tappable room tile for the current day.
+ *
+ * State is encoded by colour + glyph so it reads at a glance:
+ *   free     → paper, raised, faint ⚑ that darkens on hover (tap to flag)
+ *   pending  → amber, solid ⚑ (flagged; tap again to un-flag)
+ *   applied  → orange, struck through, "locked" (rescheduled — not tappable)
+ */
+function RoomChip({ room, busy, onTap }) {
+  const applied = room.mark_status === 'applied'
+  const pending = room.mark_status === 'pending'
+  const label = prettyRoom(room.description, room.room_code)
+
+  const tone = pending
+    ? 'border-flag bg-flag/30 text-ink shadow-sticker'
+    : applied
+      ? 'border-warn bg-warn/10 text-warn cursor-not-allowed'
+      : 'border-ink/50 bg-paper text-ink shadow-sticker hover:bg-ink/5 ' +
+        'hover:-translate-y-0.5 active:translate-y-0 ' +
+        'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-warn'
+
+  return (
+    <button
+      onClick={() => !applied && onTap()}
+      disabled={applied || busy}
+      title={room.room_code + (room.description ? ` — ${room.description}` : '')}
+      className={
+        'group flex flex-col items-start gap-0.5 min-h-[46px] px-2.5 py-1.5 ' +
+        'border-2 rounded-sm text-left transition-all ' +
+        (busy ? 'opacity-40 ' : '') + tone
+      }
+    >
+      <span className="flex items-center gap-1 w-full">
+        <span className={'font-mono text-sm font-semibold leading-tight break-words ' +
+          (applied ? 'line-through' : '')}>
+          {label}
+        </span>
+        <span className="ml-auto leading-none text-xs">
+          {pending
+            ? <span aria-label="flagged">⚑</span>
+            : applied
+              ? <span className="font-mono text-[8px] uppercase tracking-wider text-warn/70">locked</span>
+              : <span aria-hidden className="text-ink/20 group-hover:text-ink/70 transition-colors">⚑</span>}
+        </span>
+      </span>
+      <span className={'font-mono text-[9px] uppercase tracking-wider ' +
+        (pending ? 'text-ink/55' : applied ? 'text-warn/70' : 'text-ink/40')}>
+        {room.room_code}{room.kind && room.kind !== 'room' ? ` · ${room.kind}` : ''}
+      </span>
+    </button>
   )
 }
